@@ -10,7 +10,12 @@ android {
 
     defaultConfig {
         applicationId "com.simform.videoimageeditor"
-        minSdk 24
+        // minSdk 26 (was 24): PdfBox-Android 2.0.27.7 declares minSdk 26
+        // and the manifest merger fails otherwise ("uses-sdk:minSdkVersion
+        // 24 cannot be smaller than version 26 declared in library
+        // [com.github.ainceborn:PdfBox-Android:2.0.27.7]"). Android 7.0/7.1
+        // (API 24/25) devices can no longer install the app.
+        minSdk 26
         targetSdk 34
         versionCode (System.getenv('VERSION_CODE')?.toInteger() ?: 1)
         versionName "2.0.0"
