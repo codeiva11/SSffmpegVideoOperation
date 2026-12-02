@@ -28,7 +28,8 @@ class FilePicker internal constructor(
     private val pickMultipleVisual: ManagedActivityResultLauncher<PickVisualMediaRequest, List<Uri>>,
     private val pickSingleAudio: ManagedActivityResultLauncher<String, Uri?>,
     private val pickMultipleAudio: ManagedActivityResultLauncher<String, List<Uri>>,
-    private val pickSingleVideoFile: ManagedActivityResultLauncher<String, Uri?>
+    private val pickSingleVideoFile: ManagedActivityResultLauncher<String, Uri?>,
+    private val pickSinglePdf: ManagedActivityResultLauncher<String, Uri?>
 ) {
     fun pickVideo() = pickSingleVisual.launch(
         PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
@@ -55,6 +56,13 @@ class FilePicker internal constructor(
     fun pickAnyVideo() = pickSingleVideoFile.launch("video/*")
 
     fun pickAudio() = pickSingleAudio.launch("audio/*")
+
+    /**
+     * Any PDF file: the system file picker filtered to PDFs. The picked
+     * file is copied into the app cache like every other picked file,
+     * so the compressor receives a real file path.
+     */
+    fun pickPdf() = pickSinglePdf.launch("application/pdf")
 
     fun pickAudios() = pickMultipleAudio.launch("audio/*")
 }
@@ -88,13 +96,16 @@ fun rememberFilePicker(
     val pickSingleVideoFile = rememberLauncherForActivityResult(
         ActivityResultContracts.GetContent()
     ) { uri -> uri?.let { deliver(listOf(it)) } }
+    val pickSinglePdf = rememberLauncherForActivityResult(
+        ActivityResultContracts.GetContent()
+    ) { uri -> uri?.let { deliver(listOf(it)) } }
     return remember(
         pickSingleVisual, pickMultipleVisual, pickSingleAudio, pickMultipleAudio,
-        pickSingleVideoFile
+        pickSingleVideoFile, pickSinglePdf
     ) {
         FilePicker(
             pickSingleVisual, pickMultipleVisual, pickSingleAudio, pickMultipleAudio,
-            pickSingleVideoFile
+            pickSingleVideoFile, pickSinglePdf
         )
     }
 }

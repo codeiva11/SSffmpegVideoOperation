@@ -51,6 +51,7 @@ import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.MusicOff
 import androidx.compose.material.icons.filled.Photo
 import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Replay
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Speed
@@ -104,7 +105,7 @@ private data class HomeTile(
 )
 
 /**
- * Home screen (redesigned 2026-11-21): the 32 operations live inside
+ * Home screen (redesigned 2026-11-21): the 33 operations live inside
  * tiles, grouped by what they do — so the home fits on one screen with
  * almost no scrolling. A tile expands IN PLACE on the home screen: tap
  * it and its operations appear inside the tile; tap again and it
@@ -190,6 +191,15 @@ private val TILES = listOf(
             HomeItem(
                 R.string.photo_to_jxl, Icons.Filled.BurstMode,
                 Routes.PHOTO_TO_JXL, "Best quality per byte, .jxl"
+            )
+        )
+    ),
+    HomeTile(
+        "pdf", "PDF Tools", Icons.Filled.PictureAsPdf,
+        listOf(
+            HomeItem(
+                R.string.compress_pdf, Icons.Filled.PictureAsPdf,
+                Routes.COMPRESS_PDF, "Smaller PDFs, same pages"
             )
         )
     )

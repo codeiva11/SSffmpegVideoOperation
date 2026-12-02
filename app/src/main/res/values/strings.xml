@@ -115,6 +115,8 @@
     <string name="photo_to_webp">Photo to WebP</string>
     <string name="photo_to_avif">Photo to AVIF</string>
     <string name="photo_to_jxl">Photo to JPEG XL</string>
+    <string name="compress_pdf">Compress PDF</string>
+    <string name="upload_pdf">Select PDF File</string>
     <string name="output_path">Output Path : \n%s</string>
     <string name="output_path_with_size" formatted="false">Output Path : \n%s Output file Size : \n%s</string>
 </resources>

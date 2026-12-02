@@ -26,6 +26,8 @@ object Common {
     const val VIDEO: String = "VIDEO"
     const val GIF: String = "GIF"
     const val MP3: String = "MP3"
+    // PDF output type (PDF Tools tile) — keeps the .pdf extension.
+    const val PDF: String = "PDF"
     // Photo output types (Photo Tools tile) — each keeps its own extension.
     const val PHOTO_JPG: String = "PHOTO_JPG"
     const val PHOTO_PNG: String = "PHOTO_PNG"
@@ -168,6 +170,9 @@ object Common {
             TextUtils.equals(fileExtension, PHOTO_JXL) -> {
                 extension = ".jxl"
             }
+            TextUtils.equals(fileExtension, PDF) -> {
+                extension = ".pdf"
+            }
         }
         val dest = if (!inputName.isNullOrBlank() &&
             (TextUtils.equals(fileExtension, VIDEO) ||
@@ -175,7 +180,8 @@ object Common {
                 TextUtils.equals(fileExtension, PHOTO_PNG) ||
                 TextUtils.equals(fileExtension, PHOTO_WEBP) ||
                 TextUtils.equals(fileExtension, PHOTO_AVIF) ||
-                TextUtils.equals(fileExtension, PHOTO_JXL))
+                TextUtils.equals(fileExtension, PHOTO_JXL) ||
+                TextUtils.equals(fileExtension, PDF))
         ) {
             uniqueFile(dir, sanitizeFileName(inputName), extension ?: ".mp4")
         } else {

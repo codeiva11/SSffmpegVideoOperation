@@ -27,6 +27,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.navigation.compose.rememberNavController
 import com.simform.videoimageeditor.ui.navigation.AppNavHost
 import com.simform.videoimageeditor.ui.service.EncodeService
+import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
 import com.simform.videoimageeditor.ui.storage.OUTPUT_FOLDER_NAME
 import com.simform.videoimageeditor.ui.storage.ensureOutputFolder
 import com.simform.videoimageeditor.ui.storage.hasStorageAccess
@@ -75,6 +76,9 @@ class MainActivity : ComponentActivity() {
         // Lets the operation ViewModels start the background-encode
         // foreground service without holding an Activity reference.
         EncodeService.init(applicationContext)
+        // PDF Tools: the PdfBox-Android library loads its font resources
+        // once here (also re-checked in CompressPdfScreen before a run).
+        PDFBoxResourceLoader.init(applicationContext)
         setContent {
             VideoOperationsTheme {
                 Surface(

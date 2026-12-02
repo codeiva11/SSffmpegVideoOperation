@@ -84,6 +84,13 @@ dependencies {
     // published through JitPack (see settings.gradle). GPLv3, same as
     // the ffmpeg-kit-full-gpl the app already uses.
     implementation 'com.github.TeamNewPipe:NewPipeExtractor:v0.27.1'
+    // PDF compression (PDF Tools): the maintained 2026 Android port of
+    // Apache PDFBox — ainceborn/PdfBox-Android 2.0.27.7 via JitPack
+    // (see settings.gradle). NOT the stale 2023 tom-roush 2.0.27.0.
+    // Apache-2.0, pure Java, no native code. Core is PDFBox 2.0.27 —
+    // no PDFBox 3.x Android port exists (desktop 3.x uses java.awt and
+    // cannot run on Android). FFmpeg cannot read or write PDFs.
+    implementation 'com.github.ainceborn:PdfBox-Android:2.0.27.7'
 }
 
 // Download the ffmpeg-kit-next AAR before compiling (no-op when already present and verified).
