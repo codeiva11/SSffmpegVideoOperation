@@ -111,6 +111,10 @@
     <string name="fast_slow_audio_convert">Fast/Slow Audio Convert</string>
     <string name="crop_audio_using_time">Crop Audio Using Time</string>
     <string name="compress_audio">Compress Audio</string>
+    <string name="compress_photo">Compress Photo</string>
+    <string name="photo_to_webp">Photo to WebP</string>
+    <string name="photo_to_avif">Photo to AVIF</string>
+    <string name="photo_to_jxl">Photo to JPEG XL</string>
     <string name="output_path">Output Path : \n%s</string>
     <string name="output_path_with_size" formatted="false">Output Path : \n%s Output file Size : \n%s</string>
 </resources>

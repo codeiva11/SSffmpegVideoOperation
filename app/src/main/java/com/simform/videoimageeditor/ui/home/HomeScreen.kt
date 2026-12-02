@@ -49,6 +49,8 @@ import androidx.compose.material.icons.filled.MergeType
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.MusicOff
+import androidx.compose.material.icons.filled.Photo
+import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Replay
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Speed
@@ -102,7 +104,7 @@ private data class HomeTile(
 )
 
 /**
- * Home screen (redesigned 2026-11-21): the 28 operations live inside
+ * Home screen (redesigned 2026-11-21): the 32 operations live inside
  * tiles, grouped by what they do — so the home fits on one screen with
  * almost no scrolling. A tile expands IN PLACE on the home screen: tap
  * it and its operations appear inside the tile; tap again and it
@@ -168,6 +170,27 @@ private val TILES = listOf(
             HomeItem(R.string.fast_slow_audio_convert, Icons.Filled.FastForward, Routes.FAST_SLOW_AUDIO),
             HomeItem(R.string.crop_audio_using_time, Icons.Filled.Timer, Routes.CROP_AUDIO),
             HomeItem(R.string.compress_audio, Icons.Filled.Archive, Routes.COMPRESS_AUDIO)
+        )
+    ),
+    HomeTile(
+        "photo", "Photo Tools", Icons.Filled.Photo,
+        listOf(
+            HomeItem(
+                R.string.photo_to_avif, Icons.Filled.PhotoLibrary,
+                Routes.PHOTO_TO_AVIF, "Smallest files, Android 12+"
+            ),
+            HomeItem(
+                R.string.photo_to_webp, Icons.Filled.Photo,
+                Routes.PHOTO_TO_WEBP, "Smaller files, fast"
+            ),
+            HomeItem(
+                R.string.compress_photo, Icons.Filled.Compress,
+                Routes.COMPRESS_PHOTO, "Same format, smaller file"
+            ),
+            HomeItem(
+                R.string.photo_to_jxl, Icons.Filled.BurstMode,
+                Routes.PHOTO_TO_JXL, "Best quality per byte, .jxl"
+            )
         )
     )
 )

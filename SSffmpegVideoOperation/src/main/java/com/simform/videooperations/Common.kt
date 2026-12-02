@@ -26,6 +26,12 @@ object Common {
     const val VIDEO: String = "VIDEO"
     const val GIF: String = "GIF"
     const val MP3: String = "MP3"
+    // Photo output types (Photo Tools tile) — each keeps its own extension.
+    const val PHOTO_JPG: String = "PHOTO_JPG"
+    const val PHOTO_PNG: String = "PHOTO_PNG"
+    const val PHOTO_WEBP: String = "PHOTO_WEBP"
+    const val PHOTO_AVIF: String = "PHOTO_AVIF"
+    const val PHOTO_JXL: String = "PHOTO_JXL"
 
     // Standard Ratio
     const val RATIO_1: String = "16:9"
@@ -113,13 +119,14 @@ object Common {
      * (MANAGE_EXTERNAL_STORAGE on Android 11+); when it cannot be created the
      * app-private Output folder is used instead so operations still work.
      *
-     * Video outputs are named after the original input file: pass the input
+     * Video and photo outputs are named after the original input file: pass the input
      * file's base name (no extension) as [inputName] and the output becomes
-     * "<name>.mp4" instead of "Output<epoch>.mp4". When a file with that
-     * name already exists in the folder it is never overwritten — a counter
-     * is appended ("<name> (1).mp4", then " (2)"...). Audio, image and GIF
-     * outputs ignore [inputName] and keep the old "Output<epoch>" name, as
-     * does a video output with a missing or blank [inputName].
+     * "<name>.mp4" (or "<name>.webp" / ".avif" / ".jxl" / ".jpg" / ".png") instead
+     * of "Output<epoch>.mp4". When a file with that name already exists in the
+     * folder it is never overwritten — a counter is appended ("<name> (1).mp4",
+     * then " (2)"...). Audio, image and GIF outputs ignore [inputName] and keep
+     * the old "Output<epoch>" name, as does a video or photo output with a
+     * missing or blank [inputName].
      */
     fun getFilePath(context: Context, fileExtension: String, inputName: String? = null): String {
         val publicDir = File(android.os.Environment.getExternalStorageDirectory(), "Ffmpeg Output")
@@ -146,8 +153,30 @@ object Common {
             TextUtils.equals(fileExtension, MP3) -> {
                 extension = ".mp3"
             }
+            TextUtils.equals(fileExtension, PHOTO_JPG) -> {
+                extension = ".jpg"
+            }
+            TextUtils.equals(fileExtension, PHOTO_PNG) -> {
+                extension = ".png"
+            }
+            TextUtils.equals(fileExtension, PHOTO_WEBP) -> {
+                extension = ".webp"
+            }
+            TextUtils.equals(fileExtension, PHOTO_AVIF) -> {
+                extension = ".avif"
+            }
+            TextUtils.equals(fileExtension, PHOTO_JXL) -> {
+                extension = ".jxl"
+            }
         }
-        val dest = if (TextUtils.equals(fileExtension, VIDEO) && !inputName.isNullOrBlank()) {
+        val dest = if (!inputName.isNullOrBlank() &&
+            (TextUtils.equals(fileExtension, VIDEO) ||
+                TextUtils.equals(fileExtension, PHOTO_JPG) ||
+                TextUtils.equals(fileExtension, PHOTO_PNG) ||
+                TextUtils.equals(fileExtension, PHOTO_WEBP) ||
+                TextUtils.equals(fileExtension, PHOTO_AVIF) ||
+                TextUtils.equals(fileExtension, PHOTO_JXL))
+        ) {
             uniqueFile(dir, sanitizeFileName(inputName), extension ?: ".mp4")
         } else {
             File(dir.path + File.separator + Common.OUT_PUT_DIR + System.currentTimeMillis().div(1000L) + extension)

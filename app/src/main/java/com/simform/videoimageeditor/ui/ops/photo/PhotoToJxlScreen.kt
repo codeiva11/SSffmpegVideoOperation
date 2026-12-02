@@ -1,0 +1,211 @@
+package com.simform.videoimageeditor.ui.ops.photo
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.simform.videoimageeditor.R
+import com.simform.videoimageeditor.ui.common.ErrorText
+import com.simform.videoimageeditor.ui.common.OperationScaffold
+import com.simform.videoimageeditor.ui.common.PickFileRow
+import com.simform.videoimageeditor.ui.common.RunControls
+import com.simform.videoimageeditor.ui.common.RunStatus
+import com.simform.videoimageeditor.ui.mvi.OperationViewModel
+import com.simform.videoimageeditor.ui.pick.rememberFilePicker
+import com.simform.videooperations.Common
+import com.simform.videooperations.FFmpegQueryExtension
+import java.io.File
+
+/**
+ * Photo to JPEG XL (libjxl) — the best quality per byte of the
+ * formats here. Distance 1.0 is the default (visually lossless),
+ * 0.5 near-lossless, 2.0 smaller; effort 4 balances encode time
+ * against size. Alpha is preserved. Most Android galleries
+ * cannot open .jxl yet — the file is for in-app storage. EXIF
+ * orientation is applied, so the output displays the right way
+ * up. Output is named after the input photo, never overwriting
+ * an existing file. Default is distance 1.0.
+ */
+enum class JxlQuality(val distance: Double, val label: String) {
+    D0_5(0.5, "Distance 0.5 (near-lossless)"),
+    D1_0(1.0, "Distance 1.0"),
+    D2_0(2.0, "Distance 2.0 (smaller)")
+}
+
+data class PhotoToJxlState(
+    val inputPath: String? = null,
+    val inputSize: String? = null,
+    val quality: JxlQuality = JxlQuality.D1_0,
+    val outputPath: String? = null,
+    val outputSize: String? = null,
+    val savedPercent: Int? = null,
+    val log: String = "",
+    val isRunning: Boolean = false,
+    val error: String? = null
+)
+
+sealed interface PhotoToJxlEvent {
+    data class PhotoPicked(val paths: List<String>) : PhotoToJxlEvent
+    data class QualitySelected(val quality: JxlQuality) : PhotoToJxlEvent
+    data class Convert(val outputPath: String) : PhotoToJxlEvent
+    data object Cancel : PhotoToJxlEvent
+    data class LogReceived(val text: String) : PhotoToJxlEvent
+    data object Succeeded : PhotoToJxlEvent
+    data object Failed : PhotoToJxlEvent
+}
+
+class PhotoToJxlViewModel :
+    OperationViewModel<PhotoToJxlState, PhotoToJxlEvent>(PhotoToJxlState()) {
+    private val queries = FFmpegQueryExtension()
+
+    override fun onEvent(event: PhotoToJxlEvent) {
+        when (event) {
+            is PhotoToJxlEvent.PhotoPicked -> {
+                val path = event.paths.firstOrNull()
+                if (path == null) {
+                    setState { copy(error = "Photo not selected") }
+                    return
+                }
+                setState {
+                    copy(
+                        inputPath = path,
+                        inputSize = Common.getFileSize(File(path)),
+                        outputPath = null,
+                        outputSize = null,
+                        savedPercent = null,
+                        error = null
+                    )
+                }
+            }
+            is PhotoToJxlEvent.QualitySelected -> setState { copy(quality = event.quality) }
+            is PhotoToJxlEvent.Convert -> {
+                val input = state.value.inputPath ?: return
+                val quality = state.value.quality
+                setState { copy(isRunning = true, log = "", outputPath = event.outputPath, outputSize = null, savedPercent = null, error = null) }
+                Thread {
+                    val query = queries.photoToJxl(input, event.outputPath, quality.distance)
+                    executeQuery(
+                        query,
+                        onLog = { onEvent(PhotoToJxlEvent.LogReceived(it.text)) },
+                        onSuccess = { onEvent(PhotoToJxlEvent.Succeeded) },
+                        onCancel = { setState { copy(isRunning = false) } },
+                        onFailed = { onEvent(PhotoToJxlEvent.Failed) },
+                        label = "Converting photo to JPEG XL"
+                    )
+                }.start()
+            }
+            PhotoToJxlEvent.Cancel -> {
+                cancelRunning()
+                setState { copy(isRunning = false) }
+            }
+            is PhotoToJxlEvent.LogReceived -> setState { copy(log = event.text) }
+            PhotoToJxlEvent.Succeeded -> {
+                val (size, saved) = outputResult()
+                setState { copy(isRunning = false, outputSize = size, savedPercent = saved) }
+            }
+            PhotoToJxlEvent.Failed -> setState { copy(isRunning = false, error = "Failed") }
+        }
+    }
+
+    /**
+     * Output size + saved percent vs the input, or nulls when the
+     * files cannot be read. Saved can be negative (output larger
+     * than input) — the screen says so plainly instead of hiding it.
+     */
+    private fun outputResult(): Pair<String?, Int?> {
+        val input = state.value.inputPath ?: return null to null
+        val output = state.value.outputPath ?: return null to null
+        val inFile = File(input)
+        val outFile = File(output)
+        if (!inFile.isFile || !outFile.isFile || inFile.length() <= 0) return null to null
+        val saved = ((inFile.length() - outFile.length()) * 100.0 / inFile.length()).toInt()
+        return Common.getFileSize(outFile) to saved
+    }
+}
+
+@Composable
+fun PhotoToJxlScreen(
+    onBack: () -> Unit,
+    viewModel: PhotoToJxlViewModel = viewModel()
+) {
+    val state by viewModel.state.collectAsState()
+    val context = LocalContext.current
+    val picker = rememberFilePicker { paths ->
+        viewModel.onEvent(PhotoToJxlEvent.PhotoPicked(paths))
+    }
+    OperationScaffold(title = stringResource(R.string.photo_to_jxl), onBack = onBack) {
+        PickFileRow(
+            label = stringResource(R.string.input_path),
+            path = state.inputPath,
+            buttonText = stringResource(R.string.uploadImage)
+        ) { picker.pickImage() }
+        state.inputSize?.let { Text("Input file Size : $it") }
+        Text(
+            "Converts the photo to JPEG XL — the best quality per byte " +
+                "of the formats here. Distance 1.0 is visually lossless. " +
+                "Most Android galleries cannot open .jxl yet — the file " +
+                "is for in-app storage. EXIF orientation is applied, so " +
+                "the output displays the right way up.",
+            style = MaterialTheme.typography.bodySmall
+        )
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            JxlQuality.entries.forEach { quality ->
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { viewModel.onEvent(PhotoToJxlEvent.QualitySelected(quality)) }
+                        .padding(vertical = 4.dp)
+                ) {
+                    RadioButton(
+                        selected = state.quality == quality,
+                        onClick = { viewModel.onEvent(PhotoToJxlEvent.QualitySelected(quality)) }
+                    )
+                    Text(quality.label)
+                }
+            }
+        }
+        RunControls(
+            running = state.isRunning,
+            canRun = state.inputPath != null,
+            runLabel = stringResource(R.string.compress),
+            onRun = {
+                viewModel.onEvent(
+                    PhotoToJxlEvent.Convert(
+                        Common.getFilePath(
+                            context,
+                            Common.PHOTO_JXL,
+                            state.inputPath?.let { File(it).nameWithoutExtension }
+                        )
+                    )
+                )
+            },
+            onCancel = { viewModel.onEvent(PhotoToJxlEvent.Cancel) }
+        )
+        RunStatus(log = state.log, output = state.outputPath, running = state.isRunning)
+        state.outputSize?.let { size ->
+            val saved = state.savedPercent
+            val note = when {
+                saved == null -> "Output size : $size"
+                saved >= 0 -> "Output size : $size — $saved% smaller than input"
+                else -> "Output size : $size — ${-saved}% larger than input"
+            }
+            Text(note)
+        }
+        state.error?.let { ErrorText(it) }
+    }
+}

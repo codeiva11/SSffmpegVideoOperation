@@ -12,6 +12,10 @@ import com.simform.videoimageeditor.ui.ops.audio.CropAudioScreen
 import com.simform.videoimageeditor.ui.ops.audio.FastSlowAudioScreen
 import com.simform.videoimageeditor.ui.ops.audio.MergeAudiosScreen
 import com.simform.videoimageeditor.ui.ops.audio.MergeGifScreen
+import com.simform.videoimageeditor.ui.ops.photo.CompressPhotoScreen
+import com.simform.videoimageeditor.ui.ops.photo.PhotoToAvifScreen
+import com.simform.videoimageeditor.ui.ops.photo.PhotoToJxlScreen
+import com.simform.videoimageeditor.ui.ops.photo.PhotoToWebpScreen
 import com.simform.videoimageeditor.ui.ops.video.AddTextScreen
 import com.simform.videoimageeditor.ui.ops.video.AddWaterMarkScreen
 import com.simform.videoimageeditor.ui.ops.video.AspectRatioScreen
@@ -36,7 +40,7 @@ import com.simform.videoimageeditor.ui.ops.video.VideoToGifScreen
 import com.simform.videoimageeditor.ui.ops.video.YoutubeDownloadScreen
 
 /**
- * One route per screen — all 27 operations, plus home (which lists them
+ * One route per screen — all 32 operations, plus home (which lists them
  * all flat, no menu screens).
  */
 object Routes {
@@ -68,6 +72,10 @@ object Routes {
     const val FAST_SLOW_AUDIO = "fast_slow_audio"
     const val CROP_AUDIO = "crop_audio"
     const val COMPRESS_AUDIO = "compress_audio"
+    const val PHOTO_TO_AVIF = "photo_to_avif"
+    const val PHOTO_TO_WEBP = "photo_to_webp"
+    const val COMPRESS_PHOTO = "compress_photo"
+    const val PHOTO_TO_JXL = "photo_to_jxl"
     const val YOUTUBE_DOWNLOAD = "youtube_download"
 }
 
@@ -105,6 +113,10 @@ fun AppNavHost(navController: NavHostController, modifier: Modifier = Modifier) 
         composable(Routes.FAST_SLOW_AUDIO) { FastSlowAudioScreen(onBack = back) }
         composable(Routes.CROP_AUDIO) { CropAudioScreen(onBack = back) }
         composable(Routes.COMPRESS_AUDIO) { CompressAudioScreen(onBack = back) }
+        composable(Routes.PHOTO_TO_AVIF) { PhotoToAvifScreen(onBack = back) }
+        composable(Routes.PHOTO_TO_WEBP) { PhotoToWebpScreen(onBack = back) }
+        composable(Routes.COMPRESS_PHOTO) { CompressPhotoScreen(onBack = back) }
+        composable(Routes.PHOTO_TO_JXL) { PhotoToJxlScreen(onBack = back) }
         composable(Routes.YOUTUBE_DOWNLOAD) { YoutubeDownloadScreen(onBack = back) }
     }
 }

@@ -359,6 +359,100 @@ public class FFmpegQueryExtension {
     }
 
     /**
+     * Compress a photo in the SAME format: JPEG in -> JPEG out
+     * (mjpeg encoder, q:v 3/4/6, optimal Huffman tables, trellis
+     * quantization), anything else -> PNG out (png encoder, zlib
+     * level 9, mixed prediction — the strongest lossless PNG
+     * settings FFmpeg offers). -autorotate applies the EXIF
+     * orientation so the output displays the right way up instead
+     * of carrying a rotation tag. -frames:v 1 writes one still
+     * image. Savings are modest and come from the quality drop on
+     * JPEG; PNG is re-packed losslessly, so an already-optimal
+     * PNG may barely shrink — or even grow.
+     */
+    fun compressPhoto(input: String, output: String, quality: Int): Array<String> {
+        val isJpeg = output.endsWith(".jpg", ignoreCase = true) ||
+            output.endsWith(".jpeg", ignoreCase = true)
+        return if (isJpeg) {
+            arrayOf(
+                "-y", "-autorotate", "-i", input,
+                "-c:v", "mjpeg", "-q:v", quality.toString(),
+                "-huffman", "optimal", "-trellis", "1",
+                "-pix_fmt", "yuv420p", "-frames:v", "1", output
+            )
+        } else {
+            arrayOf(
+                "-y", "-autorotate", "-i", input,
+                "-c:v", "png", "-compression_level", "9", "-pred", "mixed",
+                "-frames:v", "1", output
+            )
+        }
+    }
+
+    /**
+     * Convert a photo to WebP (libwebp). Lossy at the given
+     * quality (75–90, 80 default) with compression_level 6 (the
+     * strongest libwebp effort) — about 25–35% smaller than JPEG
+     * at the same visible quality. Lossless mode is best for
+     * graphics, screenshots and text; it ignores the quality
+     * value. Alpha is preserved either way. -autorotate applies
+     * the EXIF orientation; -frames:v 1 writes one still image.
+     */
+    fun photoToWebp(input: String, output: String, quality: Int, lossless: Boolean): Array<String> {
+        val args = mutableListOf("-y", "-autorotate", "-i", input, "-c:v", "libwebp")
+        if (lossless) {
+            args.add("-lossless")
+            args.add("1")
+        } else {
+            args.add("-quality")
+            args.add(quality.toString())
+        }
+        args.add("-compression_level")
+        args.add("6")
+        args.add("-frames:v")
+        args.add("1")
+        args.add(output)
+        return args.toTypedArray()
+    }
+
+    /**
+     * Convert a photo to AVIF (libaom-av1, still-picture mode).
+     * The smallest files of any format here — roughly half the
+     * size of JPEG at the same visible quality — at the cost of
+     * a slow encode (seconds per photo; cpu-used 6, row
+     * multithreading on). CRF 30 default, 24 best quality.
+     * -b:v 0 keeps constant-quality mode. Transparency is NOT
+     * kept (yuv420p). .avif needs Android 12+ to open in other
+     * apps. -autorotate applies the EXIF orientation.
+     */
+    fun photoToAvif(input: String, output: String, crf: Int): Array<String> {
+        return arrayOf(
+            "-y", "-autorotate", "-i", input,
+            "-c:v", "libaom-av1", "-still-picture", "1",
+            "-crf", crf.toString(), "-b:v", "0",
+            "-cpu-used", "6", "-row-mt", "1",
+            "-pix_fmt", "yuv420p", "-frames:v", "1", output
+        )
+    }
+
+    /**
+     * Convert a photo to JPEG XL (libjxl). The best quality per
+     * byte of the formats here; distance 1.0 is the default
+     * (visually lossless), 0.5 near-lossless, 2.0 smaller.
+     * Effort 4 balances encode time against size. Alpha is
+     * preserved. Most Android galleries cannot open .jxl yet —
+     * the file is for in-app storage. -autorotate applies the
+     * EXIF orientation.
+     */
+    fun photoToJxl(input: String, output: String, distance: Double): Array<String> {
+        return arrayOf(
+            "-y", "-autorotate", "-i", input,
+            "-c:v", "libjxl", "-distance", distance.toString(),
+            "-effort", "4", "-frames:v", "1", output
+        )
+    }
+
+    /**
      * First audio stream bitrate in kbps, or null when the input has no
      * audio stream, the bitrate is not recorded, or the probe fails.
      * Blocking — call only off the main thread.
