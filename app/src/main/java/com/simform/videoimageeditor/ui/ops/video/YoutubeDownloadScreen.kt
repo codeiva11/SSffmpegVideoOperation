@@ -91,6 +91,11 @@ import org.schabi.newpipe.extractor.stream.StreamInfo
  * when they exist) is deleted automatically, right away — only the
  * H.265 file stays. The original is never deleted on failure or
  * cancel.
+ *
+ * A community-post link works too: when the post carries a video,
+ * that video downloads exactly as above; when it carries photos
+ * (one or many), every photo downloads at its original size into
+ * the same Ffmpeg Output folder the app's photo outputs use.
  */
 data class YoutubeQualityOption(
     val label: String,
@@ -100,6 +105,12 @@ data class YoutubeQualityOption(
     val videoSuffix: String,
     val bitrate: Int,
     val audioLabel: String? = null
+)
+
+/** One photo attached to a community post: original-size URL, plus the largest listed thumbnail as fallback. */
+data class YoutubePostPhoto(
+    val url: String,
+    val fallbackUrl: String
 )
 
 enum class YoutubePhase {
@@ -112,6 +123,7 @@ data class YoutubeDownloadState(
     val videoId: String? = null,
     val duration: String? = null,
     val options: List<YoutubeQualityOption> = emptyList(),
+    val postPhotos: List<YoutubePostPhoto> = emptyList(),
     val selected: YoutubeQualityOption? = null,
     val quality: H265Quality = H265Quality.FAST,
     val phase: YoutubePhase = YoutubePhase.IDLE,
@@ -143,6 +155,11 @@ sealed interface YoutubeDownloadEvent {
         // the extractor cannot read a post link).
         val resolvedUrl: String? = null,
         val note: String? = null
+    ) : YoutubeDownloadEvent
+
+    data class PostPhotosFetched(
+        val title: String,
+        val photos: List<YoutubePostPhoto>
     ) : YoutubeDownloadEvent
 
     data class QualitySelected(val option: YoutubeQualityOption) : YoutubeDownloadEvent
@@ -249,33 +266,114 @@ private fun classifyYoutubeUrl(rawUrl: String): YoutubeLinkKind {
 }
 
 /**
- * The video attached to a community post, from the post page data.
- * Only the post's own attachment counts: a bare "videoId" anywhere on
- * the page could be a recommended video, so the search stays inside
- * the post renderer / attachment. A photo or text post has no
- * videoId at all and returns null.
+ * What a community post carries: an attached video, attached
+ * photo(s), or neither (a text/poll post). Only the post's own
+ * attachment counts — a video or image elsewhere on the page (a
+ * recommendation, the author's avatar) is never the attachment.
  */
-private fun extractPostVideoId(html: String): String? {
-    // Stay inside the post renderer: recommended videos elsewhere on
-    // the page are not the post's attachment.
+private data class YoutubePostAttachment(
+    val videoId: String?,
+    val photos: List<YoutubePostPhoto>,
+    val title: String?
+)
+
+/**
+ * The post's backstageAttachment JSON object, brace-matched out of
+ * the page data so nothing outside the attachment can leak in.
+ */
+private fun extractPostAttachmentJson(html: String): String? {
     val postStart = html.indexOf("backstagePostRenderer")
     if (postStart < 0) return null
-    val post = html.substring(postStart, minOf(html.length, postStart + 300_000))
-    // The attached video sits inside backstageAttachment; search only
-    // a short window from there so a recommended video further down
-    // the page can never be mistaken for the attachment.
+    val post = html.substring(postStart)
     val attachment = post.indexOf("backstageAttachment")
     if (attachment < 0) return null
-    val window = post.substring(attachment, minOf(post.length, attachment + 15_000))
-    Regex(""""videoRenderer":\{"videoId":"([A-Za-z0-9_-]{11})"""")
-        .find(window)?.let { return it.groupValues[1] }
-    Regex(""""videoId":"([A-Za-z0-9_-]{11})"""")
-        .find(window)?.let { return it.groupValues[1] }
+    val start = post.indexOf('{', attachment)
+    if (start < 0) return null
+    var depth = 0
+    var inString = false
+    var escaped = false
+    for (i in start until post.length) {
+        val c = post[i]
+        if (inString) {
+            when {
+                escaped -> escaped = false
+                c == '\\' -> escaped = true
+                c == '"' -> inString = false
+            }
+        } else {
+            when (c) {
+                '"' -> inString = true
+                '{' -> depth++
+                '}' -> {
+                    depth--
+                    if (depth == 0) return post.substring(start, i + 1)
+                }
+            }
+        }
+    }
     return null
 }
 
-/** Fetch a community-post page (plain HttpURLConnection, like the rest of the app) and resolve its attached video, if any. */
-private fun fetchPostVideoId(postUrl: String): String? {
+/** The video attached to a community post, if any. A photo or text post has no videoId and returns null. */
+private fun extractPostVideoId(attachmentJson: String): String? {
+    Regex(""""videoRenderer":\{"videoId":"([A-Za-z0-9_-]{11})"""")
+        .find(attachmentJson)?.let { return it.groupValues[1] }
+    Regex(""""videoId":"([A-Za-z0-9_-]{11})"""")
+        .find(attachmentJson)?.let { return it.groupValues[1] }
+    return null
+}
+
+/**
+ * The photos attached to a community post: one backstageImageRenderer
+ * per photo (a single-photo post carries it directly, a multi-photo
+ * post under postMultiImageRenderer). For each photo the largest
+ * listed thumbnail wins, and its size suffix is swapped for =s0,
+ * which serves the original uncropped file (the listed thumbnails
+ * are square crops); the listed URL stays as the fallback.
+ */
+private fun extractPostPhotos(attachmentJson: String): List<YoutubePostPhoto> {
+    val photos = mutableListOf<YoutubePostPhoto>()
+    val seen = mutableSetOf<String>()
+    val thumbnailRegex =
+        Regex(""""url":"(https://[^"]+)","width":(\d+),"height":(\d+)""")
+    // Each segment after a backstageImageRenderer marker holds that
+    // photo's thumbnails; segment 0 is whatever precedes the first.
+    for (segment in attachmentJson.split("backstageImageRenderer").drop(1)) {
+        val largest = thumbnailRegex.findAll(segment)
+            .maxByOrNull {
+                (it.groupValues[2].toLongOrNull() ?: 0L) *
+                    (it.groupValues[3].toLongOrNull() ?: 0L)
+            } ?: continue
+        val listed = largest.groupValues[1]
+            .replace("\\/", "/")
+            .replace("\\u0026", "&")
+        val original = listed.replace(Regex("=[sw]\\d+.*$"), "=s0")
+        if (seen.add(original)) {
+            photos += YoutubePostPhoto(original, listed)
+        }
+    }
+    return photos
+}
+
+/** The post's first text line, for the title shown on screen. */
+private fun extractPostTitle(html: String): String? {
+    val postStart = html.indexOf("backstagePostRenderer")
+    if (postStart < 0) return null
+    val post = html.substring(postStart, minOf(html.length, postStart + 60_000))
+    val raw = Regex(""""contentText":\{"runs":\[\{"text":"((?:\\.|[^"\\])*)"""")
+        .find(post)?.groupValues?.get(1) ?: return null
+    val text = raw
+        .replace("\\n", "\n")
+        .replace("\\\"", "\"")
+        .replace("\\\\", "\\")
+    return text.lineSequence()
+        .map { it.trim() }
+        .firstOrNull { it.isNotEmpty() }
+        ?.take(80)
+}
+
+/** Fetch a community-post page (plain HttpURLConnection, like the rest of the app) and read its attachment. */
+private fun fetchPostAttachment(postUrl: String): YoutubePostAttachment {
     val withScheme = if (postUrl.contains("://")) postUrl else "https://$postUrl"
     val connection = (URL(withScheme).openConnection() as HttpURLConnection).apply {
         connectTimeout = 15_000
@@ -298,12 +396,22 @@ private fun fetchPostVideoId(postUrl: String): String? {
         }
         text.toString()
     }
-    return extractPostVideoId(html)
+    val attachmentJson = extractPostAttachmentJson(html)
+    return YoutubePostAttachment(
+        videoId = attachmentJson?.let { extractPostVideoId(it) },
+        photos = attachmentJson?.let { extractPostPhotos(it) } ?: emptyList(),
+        title = extractPostTitle(html)
+    )
 }
 
 class YoutubeDownloadViewModel :
     OperationViewModel<YoutubeDownloadState, YoutubeDownloadEvent>(YoutubeDownloadState()) {
     private val queries = FFmpegQueryExtension()
+
+    // Set by Cancel while post photos are downloading; the photo
+    // thread checks it between (and during) files and stops.
+    @Volatile
+    private var photoDownloadCancelled = false
 
     // Resume for a download that was interrupted by the process dying
     // (or by the screen being left and re-opened): the video + height
@@ -345,6 +453,7 @@ class YoutubeDownloadViewModel :
                         videoId = event.videoId,
                         duration = event.duration,
                         options = event.options,
+                        postPhotos = emptyList(),
                         selected = default,
                         quality = resumeCrf ?: quality,
                         phase = YoutubePhase.IDLE,
@@ -359,6 +468,21 @@ class YoutubeDownloadViewModel :
                         error = null
                     )
                 }
+            }
+            is YoutubeDownloadEvent.PostPhotosFetched -> setState {
+                copy(
+                    title = event.title,
+                    duration = null,
+                    options = emptyList(),
+                    postPhotos = event.photos,
+                    selected = null,
+                    phase = YoutubePhase.IDLE,
+                    isRunning = false,
+                    resumeAvailable = false,
+                    log = "Photo post hai — ${event.photos.size} photo mile, " +
+                        "Download dabao, sab full size me save honge",
+                    error = null
+                )
             }
             is YoutubeDownloadEvent.QualitySelected -> setState { copy(selected = event.option) }
             is YoutubeDownloadEvent.H265QualitySelected -> setState { copy(quality = event.quality) }
@@ -436,6 +560,7 @@ class YoutubeDownloadViewModel :
                 title = null,
                 duration = null,
                 options = emptyList(),
+                postPhotos = emptyList(),
                 selected = null,
                 outputPath = null,
                 downloadedPath = null,
@@ -450,8 +575,8 @@ class YoutubeDownloadViewModel :
                 var videoUrl = url
                 var resolvedFromPost = false
                 if (kind == YoutubeLinkKind.POST) {
-                    val postVideoId = try {
-                        fetchPostVideoId(url)
+                    val attachment = try {
+                        fetchPostAttachment(url)
                     } catch (_: Exception) {
                         onEvent(
                             YoutubeDownloadEvent.Failed(
@@ -460,16 +585,26 @@ class YoutubeDownloadViewModel :
                         )
                         return@Thread
                     }
-                    if (postVideoId == null) {
-                        onEvent(
-                            YoutubeDownloadEvent.Failed(
-                                "Ye community post ka link hai, isme koi video nahi hai — " +
-                                    "video kholkar uska watch ya shorts wala link paste karo"
+                    if (attachment.videoId == null) {
+                        if (attachment.photos.isNotEmpty()) {
+                            onEvent(
+                                YoutubeDownloadEvent.PostPhotosFetched(
+                                    attachment.title ?: "YouTube community post",
+                                    attachment.photos
+                                )
                             )
-                        )
+                        } else {
+                            onEvent(
+                                YoutubeDownloadEvent.Failed(
+                                    "Ye community post ka link hai, isme video ya photo " +
+                                        "nahi hai — video kholkar uska watch ya shorts " +
+                                        "wala link paste karo"
+                                )
+                            )
+                        }
                         return@Thread
                     }
-                    videoUrl = "https://www.youtube.com/watch?v=$postVideoId"
+                    videoUrl = "https://www.youtube.com/watch?v=${attachment.videoId}"
                     resolvedFromPost = true
                 }
                 ensureNewPipeInit()
@@ -560,6 +695,10 @@ class YoutubeDownloadViewModel :
     }
 
     private fun startDownload(outputPath: String) {
+        if (state.value.postPhotos.isNotEmpty()) {
+            startPhotoDownload(outputPath)
+            return
+        }
         val option = state.value.selected ?: return
         // A download is already running (this screen was re-opened
         // mid-download): re-attach to it instead of starting a second.
@@ -658,6 +797,198 @@ class YoutubeDownloadViewModel :
         }
     }
 
+    /**
+     * Download every photo of a community post at original size into
+     * the output folder (the Ffmpeg Output folder the app's photo
+     * outputs already use — [outputPath] is a photo path inside it,
+     * only its folder is used). Files are named after the post,
+     * numbered, and never overwrite an existing file. Runs under the
+     * same foreground session as a video download.
+     */
+    private fun startPhotoDownload(outputPath: String) {
+        val photos = state.value.postPhotos
+        if (photos.isEmpty() || state.value.isRunning) return
+        if (YoutubeDownloadRunner.chainActive) {
+            setState {
+                copy(
+                    error = "Pehla video abhi merge/convert ho raha hai — " +
+                        "uske khatm hone ka wait karo"
+                )
+            }
+            return
+        }
+        val dir = File(outputPath).parentFile
+        if (dir == null) {
+            onEvent(YoutubeDownloadEvent.Failed("Output folder nahi mila"))
+            return
+        }
+        photoDownloadCancelled = false
+        val base = sanitizeTitle(state.value.title)
+        setState {
+            copy(
+                isRunning = true,
+                error = null,
+                log = "Photo download ho rahe hain…",
+                outputPath = dir.absolutePath,
+                downloadProgress = 0,
+                downloadedBytes = 0L,
+                totalBytes = 0L,
+                phase = YoutubePhase.DOWNLOADING,
+                resumeAvailable = false
+            )
+        }
+        EncodeService.start("Downloading YouTube post photos")
+        Thread {
+            var saved = 0
+            var failed = 0
+            var downloadedTotal = 0L
+            for ((index, photo) in photos.withIndex()) {
+                if (photoDownloadCancelled) break
+                onEvent(
+                    YoutubeDownloadEvent.LogReceived(
+                        "Photo ${index + 1}/${photos.size} download ho raha hai…"
+                    )
+                )
+                val bytes = try {
+                    downloadPhoto(photo, dir, base, index + 1, photos.size)
+                } catch (_: Exception) {
+                    null
+                }
+                if (bytes != null) {
+                    saved++
+                    downloadedTotal += bytes
+                } else if (!photoDownloadCancelled) {
+                    failed++
+                }
+                setState {
+                    copy(
+                        downloadProgress = (index + 1) * 100 / photos.size,
+                        downloadedBytes = downloadedTotal
+                    )
+                }
+            }
+            EncodeService.stop()
+            when {
+                photoDownloadCancelled -> setState {
+                    copy(
+                        isRunning = false,
+                        phase = YoutubePhase.IDLE,
+                        log = if (saved > 0) {
+                            "Download roka gaya — $saved photo save ho chuke hain, " +
+                                "Ffmpeg Output folder me hain"
+                        } else {
+                            "Download roka gaya"
+                        }
+                    )
+                }
+                failed == 0 -> setState {
+                    copy(
+                        isRunning = false,
+                        phase = YoutubePhase.DONE,
+                        log = "$saved photo save ho gaye — Ffmpeg Output folder me hain"
+                    )
+                }
+                saved > 0 -> setState {
+                    copy(
+                        isRunning = false,
+                        phase = YoutubePhase.IDLE,
+                        error = "$saved photo save hue, $failed nahi hue — " +
+                            "internet check karke dobara try karo"
+                    )
+                }
+                else -> onEvent(
+                    YoutubeDownloadEvent.Failed(
+                        "Photo download nahi hue — internet check karke dobara try karo"
+                    )
+                )
+            }
+        }.start()
+    }
+
+    /**
+     * One post photo to a fresh file in [dir]; returns its size, or
+     * null when neither the original-size URL nor the listed
+     * thumbnail could be fetched as an image. Written to a temp name
+     * first, so a half-downloaded photo never poses as a saved one.
+     */
+    private fun downloadPhoto(
+        photo: YoutubePostPhoto,
+        dir: File,
+        base: String,
+        number: Int,
+        total: Int
+    ): Long? {
+        for (url in listOf(photo.url, photo.fallbackUrl).distinct()) {
+            if (photoDownloadCancelled) return null
+            val connection = try {
+                (URL(url).openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 15_000
+                    readTimeout = 60_000
+                    instanceFollowRedirects = true
+                    setRequestProperty(
+                        "User-Agent",
+                        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) " +
+                            "AppleWebKit/537.36 (KHTML, like Gecko) " +
+                            "Chrome/120.0 Safari/537.36"
+                    )
+                }
+            } catch (_: Exception) {
+                continue
+            }
+            try {
+                if (connection.responseCode !in 200..299) continue
+                val extension = when (connection.contentType
+                    ?.substringBefore(';')?.trim()?.lowercase()) {
+                    "image/jpeg" -> "jpg"
+                    "image/png" -> "png"
+                    "image/webp" -> "webp"
+                    "image/gif" -> "gif"
+                    else -> continue
+                }
+                val name = if (total > 1) "$base $number" else base
+                val target = uniquePhotoFile(dir, name, extension)
+                val temp = File(dir, target.name + ".part")
+                var written = 0L
+                connection.inputStream.use { input ->
+                    temp.outputStream().use { output ->
+                        val buffer = ByteArray(64 * 1024)
+                        while (true) {
+                            if (photoDownloadCancelled) {
+                                temp.delete()
+                                return null
+                            }
+                            val read = input.read(buffer)
+                            if (read < 0) break
+                            output.write(buffer, 0, read)
+                            written += read
+                        }
+                    }
+                }
+                if (written == 0L || !temp.renameTo(target)) {
+                    temp.delete()
+                    continue
+                }
+                return written
+            } catch (_: Exception) {
+                // Try the fallback URL next.
+            } finally {
+                connection.disconnect()
+            }
+        }
+        return null
+    }
+
+    /** "<base>.<extension>" in [dir], or the lowest free " (n)" variant — never an overwrite. */
+    private fun uniquePhotoFile(dir: File, base: String, extension: String): File {
+        var candidate = File(dir, "$base.$extension")
+        var n = 1
+        while (candidate.exists()) {
+            candidate = File(dir, "$base ($n).$extension")
+            n++
+        }
+        return candidate
+    }
+
     private fun onDownloadFinished(event: YoutubeDownloadEvent.DownloadFinished) {
         setState { copy(downloadedPath = event.videoPath) }
         val audioPath = event.audioPath
@@ -711,6 +1042,7 @@ class YoutubeDownloadViewModel :
         // Guard against the double call: the UI Cancel and the
         // ffmpeg-cancel callback both end up here.
         if (!state.value.isRunning && state.value.phase == YoutubePhase.IDLE) return
+        photoDownloadCancelled = true
         YoutubeDownloadRunner.cancel()
         cancelRunning()
         // Ends the foreground session held since the Download tap
@@ -990,7 +1322,9 @@ fun YoutubeDownloadScreen(
                 "and an interrupted download resumes from where it " +
                 "stopped instead of starting over. After a successful " +
                 "convert the original download is deleted automatically " +
-                "— only the H.265 file stays.",
+                "— only the H.265 file stays. A community post link " +
+                "also works — its video downloads the same way, and " +
+                "its photos download at full size.",
             style = MaterialTheme.typography.bodySmall
         )
         TextField(
@@ -1008,6 +1342,12 @@ fun YoutubeDownloadScreen(
         }
         state.duration?.let {
             Text("Duration: $it", style = MaterialTheme.typography.bodyMedium)
+        }
+        if (state.postPhotos.isNotEmpty()) {
+            Text(
+                "Photos: ${state.postPhotos.size} (full size download honge)",
+                style = MaterialTheme.typography.bodyMedium
+            )
         }
         if (state.options.isNotEmpty()) {
             Text("Quality (video):", style = MaterialTheme.typography.labelLarge)
@@ -1074,18 +1414,22 @@ fun YoutubeDownloadScreen(
         }
         RunControls(
             running = state.isRunning,
-            canRun = state.selected != null,
-            runLabel = if (state.resumeAvailable) {
-                "Resume download + Convert to H.265"
-            } else {
-                "Download + Convert to H.265"
+            canRun = state.selected != null || state.postPhotos.isNotEmpty(),
+            runLabel = when {
+                state.postPhotos.isNotEmpty() -> "Download photos"
+                state.resumeAvailable -> "Resume download + Convert to H.265"
+                else -> "Download + Convert to H.265"
             },
             onRun = {
                 viewModel.onEvent(
                     YoutubeDownloadEvent.Download(
                         Common.getFilePath(
                             context,
-                            Common.VIDEO,
+                            if (state.postPhotos.isNotEmpty()) {
+                                Common.PHOTO_JPG
+                            } else {
+                                Common.VIDEO
+                            },
                             state.title?.let { sanitizeTitle(it) }
                         )
                     )
