@@ -136,7 +136,13 @@ sealed interface YoutubeDownloadEvent {
         val title: String,
         val duration: String?,
         val options: List<YoutubeQualityOption>,
-        val videoId: String?
+        val videoId: String?,
+        // Set when the pasted link was a community post and the video
+        // was resolved from it: the screen then works with the plain
+        // watch link (the fresh-link retry re-fetches by page URL, and
+        // the extractor cannot read a post link).
+        val resolvedUrl: String? = null,
+        val note: String? = null
     ) : YoutubeDownloadEvent
 
     data class QualitySelected(val option: YoutubeQualityOption) : YoutubeDownloadEvent
@@ -191,6 +197,110 @@ private class HttpUrlConnectionDownloader : Downloader() {
     }
 }
 
+/**
+ * What kind of YouTube link was pasted, decided BEFORE the extractor
+ * runs. A community-post, channel, playlist or search link is not a
+ * broken video link, and must not be reported as "private/deleted or
+ * the extractor broke" — the extractor simply has no video to read.
+ */
+private enum class YoutubeLinkKind { VIDEO, POST, PLAYLIST, CHANNEL, SEARCH, OTHER, NOT_YOUTUBE }
+
+private fun classifyYoutubeUrl(rawUrl: String): YoutubeLinkKind {
+    // Shared text sometimes carries words around the link; take the
+    // first token that looks like a YouTube link.
+    val token = rawUrl.split(Regex("\\s+"))
+        .firstOrNull { it.contains("youtube.com") || it.contains("youtu.be") }
+        ?: return YoutubeLinkKind.NOT_YOUTUBE
+    val withScheme = if (token.contains("://")) token else "https://$token"
+    val uri = try {
+        java.net.URI(withScheme)
+    } catch (_: Exception) {
+        return YoutubeLinkKind.NOT_YOUTUBE
+    }
+    val host = uri.host?.lowercase() ?: return YoutubeLinkKind.NOT_YOUTUBE
+    val path = uri.path ?: ""
+    val segments = path.split('/').filter { it.isNotEmpty() }
+    if (host == "youtu.be" || host == "www.youtu.be") {
+        return if (segments.isNotEmpty()) YoutubeLinkKind.VIDEO else YoutubeLinkKind.OTHER
+    }
+    val youtubeHosts = setOf(
+        "youtube.com", "www.youtube.com", "m.youtube.com",
+        "music.youtube.com", "youtube-nocookie.com", "www.youtube-nocookie.com"
+    )
+    if (host !in youtubeHosts) return YoutubeLinkKind.NOT_YOUTUBE
+    val first = segments.firstOrNull() ?: return YoutubeLinkKind.OTHER
+    return when (first) {
+        "watch" -> {
+            val query = uri.query ?: ""
+            when {
+                Regex("(?:^|&)v=[^&]+").containsMatchIn(query) -> YoutubeLinkKind.VIDEO
+                query.contains("list=") -> YoutubeLinkKind.PLAYLIST
+                else -> YoutubeLinkKind.OTHER
+            }
+        }
+        "shorts", "live", "embed", "v", "clip" ->
+            if (segments.size >= 2) YoutubeLinkKind.VIDEO else YoutubeLinkKind.OTHER
+        "post" -> if (segments.size >= 2) YoutubeLinkKind.POST else YoutubeLinkKind.OTHER
+        "playlist" -> YoutubeLinkKind.PLAYLIST
+        "channel", "c", "user", "handle" -> YoutubeLinkKind.CHANNEL
+        "results" -> YoutubeLinkKind.SEARCH
+        else -> if (first.startsWith("@")) YoutubeLinkKind.CHANNEL else YoutubeLinkKind.OTHER
+    }
+}
+
+/**
+ * The video attached to a community post, from the post page data.
+ * Only the post's own attachment counts: a bare "videoId" anywhere on
+ * the page could be a recommended video, so the search stays inside
+ * the post renderer / attachment. A photo or text post has no
+ * videoId at all and returns null.
+ */
+private fun extractPostVideoId(html: String): String? {
+    // Stay inside the post renderer: recommended videos elsewhere on
+    // the page are not the post's attachment.
+    val postStart = html.indexOf("backstagePostRenderer")
+    if (postStart < 0) return null
+    val post = html.substring(postStart, minOf(html.length, postStart + 300_000))
+    // The attached video sits inside backstageAttachment; search only
+    // a short window from there so a recommended video further down
+    // the page can never be mistaken for the attachment.
+    val attachment = post.indexOf("backstageAttachment")
+    if (attachment < 0) return null
+    val window = post.substring(attachment, minOf(post.length, attachment + 15_000))
+    Regex(""""videoRenderer":\{"videoId":"([A-Za-z0-9_-]{11})"""")
+        .find(window)?.let { return it.groupValues[1] }
+    Regex(""""videoId":"([A-Za-z0-9_-]{11})"""")
+        .find(window)?.let { return it.groupValues[1] }
+    return null
+}
+
+/** Fetch a community-post page (plain HttpURLConnection, like the rest of the app) and resolve its attached video, if any. */
+private fun fetchPostVideoId(postUrl: String): String? {
+    val withScheme = if (postUrl.contains("://")) postUrl else "https://$postUrl"
+    val connection = (URL(withScheme).openConnection() as HttpURLConnection).apply {
+        connectTimeout = 15_000
+        readTimeout = 30_000
+        instanceFollowRedirects = true
+        setRequestProperty(
+            "User-Agent",
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
+                "(KHTML, like Gecko) Chrome/120.0 Safari/537.36"
+        )
+        setRequestProperty("Accept-Language", "en-US,en;q=0.9")
+    }
+    val html = connection.inputStream.bufferedReader().use { reader ->
+        val buffer = CharArray(8192)
+        val text = StringBuilder()
+        while (text.length < 4_000_000) {
+            val read = reader.read(buffer)
+            if (read < 0) break
+            text.append(buffer, 0, read)
+        }
+        text.toString()
+    }
+    return extractPostVideoId(html)
+}
+
 class YoutubeDownloadViewModel :
     OperationViewModel<YoutubeDownloadState, YoutubeDownloadEvent>(YoutubeDownloadState()) {
     private val queries = FFmpegQueryExtension()
@@ -230,6 +340,7 @@ class YoutubeDownloadViewModel :
                 val resumed = resumeHeight != null && default?.height == resumeHeight
                 setState {
                     copy(
+                        url = event.resolvedUrl ?: url,
                         title = event.title,
                         videoId = event.videoId,
                         duration = event.duration,
@@ -243,7 +354,7 @@ class YoutubeDownloadViewModel :
                             "Pichhla download mila — ${default?.height}p resume hoga, " +
                                 "adhoora file wahin se aage badhega"
                         } else {
-                            ""
+                            event.note ?: ""
                         },
                         error = null
                     )
@@ -296,10 +407,26 @@ class YoutubeDownloadViewModel :
             setState { copy(error = "YouTube link paste karo") }
             return
         }
-        if (!url.contains("youtube.com/") && !url.contains("youtu.be/")) {
-            setState {
-                copy(error = "Ye YouTube video link nahi lagta — poora watch ya shorts link paste karo")
-            }
+        val kind = classifyYoutubeUrl(url)
+        val notVideoMessage = when (kind) {
+            YoutubeLinkKind.NOT_YOUTUBE ->
+                "Ye YouTube video link nahi lagta — poora watch ya shorts link paste karo"
+            YoutubeLinkKind.PLAYLIST ->
+                "Ye playlist ka link hai, video ka nahi — playlist se video kholkar " +
+                    "uska watch ya shorts wala link paste karo"
+            YoutubeLinkKind.CHANNEL ->
+                "Ye channel ka link hai, video ka nahi — video kholkar " +
+                    "uska watch ya shorts wala link paste karo"
+            YoutubeLinkKind.SEARCH ->
+                "Ye search results ka link hai, video ka nahi — video kholkar " +
+                    "uska watch ya shorts wala link paste karo"
+            YoutubeLinkKind.OTHER ->
+                "Ye YouTube video ka link nahi hai — video kholkar " +
+                    "uska watch ya shorts wala link paste karo"
+            YoutubeLinkKind.VIDEO, YoutubeLinkKind.POST -> null
+        }
+        if (notVideoMessage != null) {
+            setState { copy(error = notVideoMessage) }
             return
         }
         setState {
@@ -320,8 +447,33 @@ class YoutubeDownloadViewModel :
         }
         Thread {
             try {
+                var videoUrl = url
+                var resolvedFromPost = false
+                if (kind == YoutubeLinkKind.POST) {
+                    val postVideoId = try {
+                        fetchPostVideoId(url)
+                    } catch (_: Exception) {
+                        onEvent(
+                            YoutubeDownloadEvent.Failed(
+                                "Community post khul nahi paya — internet check karke dobara try karo"
+                            )
+                        )
+                        return@Thread
+                    }
+                    if (postVideoId == null) {
+                        onEvent(
+                            YoutubeDownloadEvent.Failed(
+                                "Ye community post ka link hai, isme koi video nahi hai — " +
+                                    "video kholkar uska watch ya shorts wala link paste karo"
+                            )
+                        )
+                        return@Thread
+                    }
+                    videoUrl = "https://www.youtube.com/watch?v=$postVideoId"
+                    resolvedFromPost = true
+                }
                 ensureNewPipeInit()
-                val info = StreamInfo.getInfo(ServiceList.YouTube, url)
+                val info = StreamInfo.getInfo(ServiceList.YouTube, videoUrl)
                 val options = buildOptions(info)
                 if (options.isEmpty()) {
                     onEvent(
@@ -341,7 +493,13 @@ class YoutubeDownloadViewModel :
                         info.name ?: "YouTube video",
                         duration,
                         options,
-                        info.id
+                        info.id,
+                        resolvedUrl = if (resolvedFromPost) videoUrl else null,
+                        note = if (resolvedFromPost) {
+                            "Community post se video mila — details usi video ki hain"
+                        } else {
+                            null
+                        }
                     )
                 )
             } catch (e: Exception) {
